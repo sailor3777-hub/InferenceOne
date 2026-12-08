@@ -1,0 +1,6 @@
+# llama.cpp / ROCm build — too large for GitHub, put it in engine/ yourself (see README)
+engine/
+
+__pycache__/
+*.pyc
+*.gguf
