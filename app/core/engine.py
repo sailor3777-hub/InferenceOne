@@ -34,8 +34,8 @@ LOG_MAX = 4000
 GB = 2 ** 30
 
 DEFAULTS = {
-    "folder": r"E:\LLMs",
-    "model": r"E:\LLMs\AtomicChat\Qwen4-35B-A3B-Uncensored-GGUF\Qwen4-35B-A3B-Uncensored-AD-Q4_K_M.gguf",
+    "folder": "",           # папка с моделями — выбирается в интерфейсе
+    "model": "",            # файл .gguf — выбирается в интерфейсе
     "ctx": 131072,          # 128K — оптимум для RX 6750 XT: остаётся ~5 ГБ VRAM под кэш экспертов (37 t/s)
     "address": "127.0.0.1:8080",
     "engine": DEFAULT_ENGINE,
