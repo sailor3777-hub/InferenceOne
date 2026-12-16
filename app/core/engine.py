@@ -12,7 +12,7 @@ from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 
 from .sysmon import SysMon, gpu_names, is_integrated
 
-from .gguf import read_header
+from .gguf import LAZY_MIN, cpu_only_bytes, read_header
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATA_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "InferenceOne")
@@ -48,7 +48,13 @@ FIT_TARGET_MIB = 512            # запас видеопамяти, котор�
 #    Windows не может вытеснить; замер 1M: загрузка 49 → 29 с, промпт 76 → 94 t/s, ответ 9.0 → 9.5 t/s).
 #    Дальше упираемся в объём ОЗУ: на 1M KV 7.1 ГиБ + 23 ГиБ весов > 32 ГиБ, часть весов всегда с диска.
 UMA_HEADROOM = 3 * 2**30        # ОЗУ, которую оставляем Windows и остальным программам
-UMA_KV_ALLOWANCE = 2 * 2**30    # прикидка на KV-кэш и буферы вычислений, когда решаем «влезает ли целиком»
+UMA_KV_ALLOWANCE = 2 * 2**30    # прикидка на KV-кэш и буферы вычислений, когда в заголовке нет размеров внимания
+UMA_COMPUTE_ALLOWANCE = 512 * 2**20   # буферы вычислений сверх KV (замер Qwen4 70K: ~0.3 ГиБ)
+KV_ELEM_BYTES = {"f16": 2.0, "bf16": 2.0, "f32": 4.0, "q8_0": 34 / 32, "q4_0": 18 / 32, "q4_1": 20 / 32,
+                 "iq4_nl": 18 / 32, "q5_0": 22 / 32, "q5_1": 24 / 32}
+# Таблицу PLE (Qwen4: 11–21 ГиБ) и token_embd движок в GPU не кладёт — в «влезает ли целиком» они не считаются.
+# Замер Cyber Q3_K_M (28.6 ГБ, из них 11.2 ГиБ PLE), 70K: при --fit-target 4096 на CPU уходили gate-эксперты
+# 28 слоёв (3 ГиБ) → 4.1 t/s; при 1024 вся модель в GPU → 18.1 t/s.
 UMA_SPILL_PAGES = 8 * 2**30     # при «пролитой» модели: ОЗУ под страницы PLE/экспертов на CPU (+ запас Windows)
 UMA_SPILL_FIT_TARGET_MIB = 4096 # и не меньше этого запаса для --fit (замер Qwen4 1M: 2048 → 9.0 t/s, 4096 → 10.2, 6144 → 8.6)
 MTP_MIN_RESIDENT_SHARE = 0.5    # MTP окупается, только если в VRAM хотя бы половина экспертов
@@ -417,13 +423,27 @@ class Engine(QObject):
         return ["--api-key-file", KEYS_FILE]
 
     # ---------- движок ----------
-    def _model_bytes(self):
+    def _model_files(self):
         m = self.cfg["model"]
         part = RE_SPLIT.search(os.path.basename(m))
         if not part:
-            return os.path.getsize(m)
+            return [m]
         d, stem = os.path.dirname(m), os.path.basename(m)[:part.start()]
-        return sum(os.path.getsize(os.path.join(d, g)) for g in os.listdir(d) if g.startswith(stem) and RE_SPLIT.search(g))
+        return [os.path.join(d, g) for g in sorted(os.listdir(d)) if g.startswith(stem) and RE_SPLIT.search(g)]
+
+    def _model_bytes(self):
+        return sum(os.path.getsize(p) for p in self._model_files())
+
+    def _kv_bytes(self, hdr, ctx):
+        """KV-кэш + буферы вычислений по заголовку; None — если размеров внимания в заголовке нет."""
+        n_layer, n_kv = hdr.get("block_count"), hdr.get("attention.head_count_kv")
+        k_len, v_len = hdr.get("attention.key_length"), hdr.get("attention.value_length")
+        if not all(isinstance(x, int) and x > 0 for x in (n_layer, n_kv, k_len, v_len)):
+            return None
+        every = hdr.get("full_attention_interval") or 1    # гибриды Qwen: полное внимание — каждый N-й слой
+        kv = (self.cfg.get("kvCache") or "f16") if self.cfg["flashAttn"] != "off" else "f16"
+        per_tok = n_layer // every * n_kv * (k_len + v_len) * KV_ELEM_BYTES.get(kv, 2.0)
+        return int(per_tok * int(ctx)) + UMA_COMPUTE_ALLOWANCE
 
     def _args(self):
         """Командная строка движка — по тем же правилам, что у Unsloth Studio."""
@@ -440,13 +460,15 @@ class Engine(QObject):
              "--flash-attn", c["flashAttn"] or "on", "--jinja", "--no-webui",
              "--cache-ram", "0" if UMA else "auto",   # на Claw ОЗУ нужна под страницы экспертов
              "--reasoning", c["reasoning"] or "on"]
-        size = self._model_bytes()
+        lazy = cpu_only_bytes(self._model_files())     # PLE и token_embd: в GPU не попадают
+        size = self._model_bytes() - lazy
         fit_target = FIT_TARGET_MIB
         self._uma_mode = None
         if UMA:
             self.hw = self.mon.sample() if hasattr(self, "mon") else self.hw   # свежий замер: сколько ОЗУ свободно сейчас
-            fit_target, self._uma_mode = self._uma_layout(size)
-            if self._uma_mode == "spill":
+            fit_target, self._uma_mode = self._uma_layout(size, self._kv_bytes(hdr, ctx))
+            # PLE читается построчно только при mmap: без него таблица на 11–21 ГиБ легла бы в ОЗУ целиком
+            if self._uma_mode == "spill" or lazy >= LAZY_MIN:
                 a += ["--load-mode", "mmap", "--no-host", "--no-repack"]
             else:
                 a += ["--load-mode", "none"]   # веса только в GPU-памяти, без второй копии в страницах файла
@@ -505,15 +527,15 @@ class Engine(QObject):
                       + (" · auth on" if "--api-key-file" in a else ""))
         return a
 
-    def _uma_layout(self, size):
+    def _uma_layout(self, size, kv_bytes=None):
         """Встроенная графика: (--fit-target в МиБ, режим 'full' | 'spill') по реально свободной ОЗУ."""
         hw = self.hw
         avail = max(0, hw["ram_total"] - hw["ram_used"])           # свободная ОЗУ (вместе с вытесняемым standby)
         gpu_free = max(0, hw["vram_total"] - hw["vram_used"])      # остаток бюджета Vulkan
-        budget = min(gpu_free - FIT_TARGET_MIB * 2**20, avail - UMA_HEADROOM)   # сколько GPU может взять, не душа ОЗУ
         if self.cfg["vision"] == "on":
-            budget -= 1 * GB   # mmproj остаётся в ОЗУ
-        if size + UMA_KV_ALLOWANCE <= budget:
+            avail -= 1 * GB    # mmproj остаётся в ОЗУ (--no-mmproj-offload): бюджет Vulkan он не трогает, только ОЗУ
+        budget = min(gpu_free - FIT_TARGET_MIB * 2**20, avail - UMA_HEADROOM)   # сколько GPU может взять, не душа ОЗУ
+        if size + (UMA_KV_ALLOWANCE if kv_bytes is None else kv_bytes) <= budget:
             return max(FIT_TARGET_MIB, int((gpu_free - budget) / 2**20)), "full"
         gpu_max = avail - UMA_SPILL_PAGES
         return max(UMA_SPILL_FIT_TARGET_MIB, int((gpu_free - gpu_max) / 2**20)), "spill"
