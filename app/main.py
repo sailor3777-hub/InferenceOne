@@ -12,7 +12,7 @@ from PySide6.QtCore import QPoint, QTimer, QUrl  # noqa: E402
 from PySide6.QtGui import QGuiApplication, QIcon, QPolygon, QRegion  # noqa: E402
 from PySide6.QtQml import QQmlApplicationEngine, qmlRegisterType  # noqa: E402
 
-from app.core.body import BODY, STAGE_H, STAGE_W, BodyItem, PlateItem, make_exit_image  # noqa: E402
+from app.core.body import BODY, STAGE_H, STAGE_W, BodyItem, make_exit_image  # noqa: E402
 from app.core.engine import DATA_DIR, Engine  # noqa: E402
 
 
@@ -34,7 +34,6 @@ def main():
     app.setApplicationName("InferenceOne")
     app.setWindowIcon(QIcon(os.path.join(ROOT, "assets", "exit-window.png")))
     qmlRegisterType(BodyItem, "Console", 1, 0, "Body")
-    qmlRegisterType(PlateItem, "Console", 1, 0, "Plate")
 
     eng = Engine()
     app.aboutToQuit.connect(eng.shutdown)

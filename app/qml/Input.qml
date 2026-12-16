@@ -13,23 +13,23 @@ Item {
     height: 48
     Text {
         anchors.verticalCenter: parent.verticalCenter
-        text: root.label.toUpperCase(); color: "#8A9096"; style: Text.Sunken; styleColor: "#000000"
-        font.family: "Bahnschrift"; font.weight: Font.DemiBold; font.pixelSize: 16; font.letterSpacing: 1.6
+        text: root.label; color: "#9aa1ad"
+        font.family: "Segoe UI"; font.pixelSize: 16; font.letterSpacing: 1
     }
-    Panel {
+    Rectangle {
         anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
-        width: 360; height: 44; radius: 6; grid: false
-        border.color: field.activeFocus ? "#19F0D8" : "#000000"
+        width: 360; height: 44; radius: 8
+        color: "#0f1a16"; border.color: field.activeFocus ? "#3f7a5a" : "#0a0b0d"; border.width: 2
         TextInput {
             id: field
             anchors.fill: parent; anchors.margins: 10
             verticalAlignment: Text.AlignVCenter
-            color: "#8DFFC4"; selectionColor: "#1C4A36"
+            color: "#9ff0bf"; selectionColor: "#2c5a43"
             font.family: "Consolas"; font.pixelSize: 20; font.bold: true
             echoMode: root.password ? TextInput.Password : TextInput.Normal
             clip: true; selectByMouse: true
             onAccepted: root.accepted()
-            Text { visible: !field.text && !field.activeFocus; text: root.placeholder; color: "#2F6A50"; font: field.font; anchors.verticalCenter: parent.verticalCenter }
+            Text { visible: !field.text && !field.activeFocus; text: root.placeholder; color: "#3d5f4d"; font: field.font; anchors.verticalCenter: parent.verticalCenter }
         }
     }
 }

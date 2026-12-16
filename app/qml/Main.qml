@@ -4,7 +4,6 @@ import QtQuick
 import QtQuick.Window
 import QtQuick.Shapes
 import QtQuick.Dialogs
-import QtQuick.Effects
 import Console 1.0
 
 Window {
@@ -50,49 +49,28 @@ Window {
         }
         MouseArea { anchors.fill: parent; onPressed: win.startSystemMove() }   // перетаскивание за корпус
 
-        // карбоновые пластины на шурупах Torx (мышь проходит сквозь них — за них тоже можно таскать окно)
-        component Slab: Plate {
-            textureSize: Qt.size(Math.ceil(width * win.k * Screen.devicePixelRatio), Math.ceil(height * win.k * Screen.devicePixelRatio))
-        }
-        Slab { x: 16; y: 120; width: 388; height: 812 }      // модель и настройки
-        Slab { x: 408; y: 122; width: 294; height: 930 }     // ресурсы
-        Slab { x: 706; y: 26; width: 604; height: 1046 }     // лог
-        Slab { x: 1314; y: 196; width: 324; height: 596 }    // скорость и управление
-        Slab { x: 1644; y: 108; width: 152; height: 900 }    // контекст
-
-        // гравировка на корпусе: заглавные, без свечения
         component Caption: Text {
             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
-            color: "#8A9096"; style: Text.Sunken; styleColor: "#000000"
-            font.family: "Bahnschrift"; font.weight: Font.DemiBold; font.pixelSize: 17; font.letterSpacing: 2
+            color: "#cfd3dc"; font.family: "Segoe UI"; font.pixelSize: 17; font.bold: true; font.letterSpacing: 1.5
         }
-        // маленький дисплей под одно значение
-        component Readout: Panel {
-            id: ro
-            property alias text: roText.text
-            property alias textColor: roText.color
-            property int size: 14
-            property bool bold: false
-            grid: false; radius: 4
-            Text { id: roText; anchors.fill: parent; anchors.leftMargin: 6; anchors.rightMargin: 6
-                   horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; elide: Text.ElideMiddle
-                   color: "#8DFFC4"; font.family: "Consolas"; font.pixelSize: ro.size; font.bold: ro.bold }
-        }
-        // заголовок панели — выгравирован на пластине
-        component Strip: Item {
+        component Strip: Rectangle {
             property string text
-            Text { anchors.centerIn: parent; text: parent.text; color: "#8A9096"; style: Text.Sunken; styleColor: "#000000"
-                   font.family: "Bahnschrift"; font.weight: Font.DemiBold; font.pixelSize: 22; font.letterSpacing: 3 }
-            Rectangle { anchors.bottom: parent.bottom; anchors.bottomMargin: 4; anchors.horizontalCenter: parent.horizontalCenter
-                        width: parent.width - 60; height: 1; color: "#000000"
-                        Rectangle { y: 1; width: parent.width; height: 1; color: "#22AEB5BC" } }
+            color: "#262a33"; radius: 10
+            Rectangle { y: parent.height - 10; width: parent.width; height: 10; color: parent.color }
+            Rectangle { x: 6; y: 1; width: parent.width - 12; height: 2; radius: 1; color: "#1affffff" }
+            Text { anchors.centerIn: parent; text: parent.text; color: "#cfd3dc"; font.family: "Segoe UI"; font.pixelSize: 22; font.bold: true; font.letterSpacing: 1.3 }
         }
         // вертикальная шкала из сегментов (VRAM, RAM, CONTEXT)
-        component SegBar: Panel {
+        component SegBar: Rectangle {
             id: bar
             property real frac: 0
             property int segs: 34
-            grid: false
+            color: "#0f1a16"; radius: 10
+            border.color: "#0a0b0d"; border.width: 3
+            Rectangle {
+                x: 3; y: 3; width: parent.width - 6; height: 18; radius: 7
+                gradient: Gradient { GradientStop { position: 0; color: "#90000000" } GradientStop { position: 1; color: "#00000000" } }
+            }
             Column {
                 anchors.fill: parent; anchors.margins: 12; spacing: 4
                 Repeater {
@@ -102,7 +80,7 @@ Window {
                         readonly property bool lit: lvl < Math.round(bar.frac * bar.segs)
                         readonly property real pos: lvl / bar.segs
                         width: parent.width; height: (parent.height - (bar.segs - 1) * 4) / bar.segs; radius: 2
-                        color: !lit ? "#0E2419" : pos > .88 ? "#FF2A2A" : pos > .7 ? "#FFB020" : "#8DFFC4"
+                        color: !lit ? "#16271f" : pos > .88 ? "#d9474f" : pos > .7 ? "#ffd166" : "#7fd8a4"
                         Behavior on color { ColorAnimation { duration: 250 } }
                     }
                 }
@@ -117,18 +95,18 @@ Window {
                 anchors.fill: parent
                 preferredRendererType: Shape.CurveRenderer
                 ShapePath {
-                    fillColor: "transparent"; strokeColor: "#123124"; strokeWidth: 9; capStyle: ShapePath.RoundCap
+                    fillColor: "transparent"; strokeColor: "#16271f"; strokeWidth: 9; capStyle: ShapePath.RoundCap
                     PathAngleArc { centerX: dial.width / 2; centerY: dial.height / 2; radiusX: dial.r; radiusY: dial.r; startAngle: 135; sweepAngle: 270 }
                 }
                 ShapePath {
                     fillColor: "transparent"; strokeWidth: 9; capStyle: ShapePath.RoundCap
-                    strokeColor: dial.value > 90 ? "#FF2A2A" : dial.value > 70 ? "#FFB020" : "#8DFFC4"
+                    strokeColor: dial.value > 90 ? "#d9474f" : dial.value > 70 ? "#ffd166" : "#7fd8a4"
                     PathAngleArc { centerX: dial.width / 2; centerY: dial.height / 2; radiusX: dial.r; radiusY: dial.r; startAngle: 135
                                    sweepAngle: Math.max(.5, 270 * Math.min(100, dial.value) / 100)
                                    Behavior on sweepAngle { NumberAnimation { duration: 400 } } }
                 }
             }
-            Text { anchors.centerIn: parent; text: Math.round(dial.value) + "%"; color: "#8DFFC4"
+            Text { anchors.centerIn: parent; text: Math.round(dial.value) + "%"; color: "#9ff0bf"
                    font.family: "Consolas"; font.pixelSize: 20; font.bold: true }
         }
         // показатель IN / OUT: крупно t/s, мелко — токены
@@ -138,41 +116,43 @@ Window {
             property string tps
             property string sub
             width: 300; height: 96
-            Text { x: 0; y: 0; width: 58; height: 64; verticalAlignment: Text.AlignVCenter; text: mt.label
-                   color: "#8A9096"; style: Text.Sunken; styleColor: "#000000"
-                   font.family: "Bahnschrift"; font.weight: Font.DemiBold; font.pixelSize: 26; font.letterSpacing: 3 }
+            Text { x: 0; y: 0; width: 64; height: 64; verticalAlignment: Text.AlignVCenter; text: mt.label
+                   color: "#cfd3dc"; font.family: "Segoe UI"; font.pixelSize: 26; font.bold: true; font.letterSpacing: 2 }
             Panel {
-                x: 60; y: 0; width: 228; height: 64
+                x: 70; y: 0; width: 230; height: 64
                 Row {
                     anchors.centerIn: parent; spacing: 8
-                    Text { text: mt.tps; color: "#8DFFC4"; font.family: "Consolas"; font.pixelSize: 30; font.bold: true }
-                    Text { anchors.baseline: parent.children[0].baseline; text: "t/s"; color: "#4E9C78"; font.family: "Consolas"; font.pixelSize: 17 }
+                    Text { text: mt.tps; color: "#9ff0bf"; font.family: "Consolas"; font.pixelSize: 30; font.bold: true }
+                    Text { anchors.baseline: parent.children[0].baseline; text: "t/s"; color: "#4f8a69"; font.family: "Consolas"; font.pixelSize: 17 }
                 }
             }
-            Readout { x: 60; y: 70; width: 228; height: 24; text: mt.sub; textColor: "#4E9C78"; size: 15 }
+            Text { x: 70; y: 70; width: 230; horizontalAlignment: Text.AlignHCenter; text: mt.sub
+                   color: "#4f8a69"; font.family: "Consolas"; font.pixelSize: 15 }
         }
 
         /* ===== левая колонка: модель и настройки ===== */
         ConsoleButton { x: 40; y: 150; width: 340; height: 64; fontSize: 22; text: "MODEL PATH"; onClicked: folderDlg.open() }
-        Readout { x: 40; y: 222; width: 340; height: 26; text: win.v.folder || ""; textColor: "#4E9C78" }
+        Text { x: 40; y: 222; width: 340; height: 22; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideMiddle
+               text: win.v.folder || ""; color: "#4f8a69"; font.family: "Consolas"; font.pixelSize: 14 }
         ConsoleButton { x: 40; y: 262; width: 340; height: 64; fontSize: 22; text: "MODEL"; onClicked: openModels() }
 
         Caption { x: 40; y: 362; width: 340; height: 22; text: "CONTEXT" }
         Field { x: 40; y: 388; width: 340; height: 64; key: "ctx"; value: win.v.ctx || "" }
-        Caption { x: 40; y: 458; width: 340; height: 22; text: "TOKENS"; font.pixelSize: 13 }
+        Text { x: 40; y: 458; width: 340; horizontalAlignment: Text.AlignHCenter; text: "tokens"
+               color: "#4f8a69"; font.family: "Consolas"; font.pixelSize: 14 }
 
         ConsoleButton { x: 40; y: 504; width: 340; height: 64; fontSize: 22; text: "ADVANCED"; onClicked: openAdvanced() }
         ConsoleButton { x: 40; y: 600; width: 340; height: 64; fontSize: 22; text: "SERVER SETTINGS"; onClicked: openServer() }
 
-        Strip { x: 40; y: 712; width: 340; height: 54; text: "SERVER" }
+        Strip { x: 40; y: 716; width: 340; height: 54; text: "SERVER" }
         Panel {
-            x: 40; y: 770; width: 340; height: 56; radius: 0; grid: false
+            x: 40; y: 770; width: 340; height: 56; radius: 0
             TextInput {
                 id: addr
                 anchors.fill: parent; anchors.margins: 10
                 horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
                 text: win.v.address || ""
-                color: activeFocus ? "#FFB020" : "#8DFFC4"; selectionColor: "#1C4A36"
+                color: activeFocus ? "#ffd166" : "#9ff0bf"; selectionColor: "#2c5a43"
                 font.family: "Consolas"; font.pixelSize: 22; font.bold: true
                 selectByMouse: true; clip: true
                 onEditingFinished: { term.setAddress(text); text = Qt.binding(() => win.v.address || "") }
@@ -180,33 +160,36 @@ Window {
                 Keys.onEnterPressed: focus = false
             }
             Text { anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
-                   visible: !!win.v.authOn && !addr.activeFocus; text: "AUTH"; color: "#FFB020"
+                   visible: (!!win.v.authOn || !!win.v.authOpen) && !addr.activeFocus
+                   text: win.v.authOn ? "AUTH" : "OPEN"; color: win.v.authOn ? "#ffd166" : "#d9474f"
                    font.family: "Consolas"; font.pixelSize: 11; font.bold: true }
         }
         Panel {
-            x: 40; y: 826; width: 340; height: 86; topRadius: 0; grid: false
+            x: 40; y: 826; width: 340; height: 86; topRadius: 0
             Column {
                 anchors.centerIn: parent; width: parent.width - 28; spacing: 4
                 Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideMiddle
-                       text: win.v.modelName || ""; color: win.v.modelOk ? "#FFB020" : "#FF2A2A"
+                       text: win.v.modelName || ""; color: win.v.modelOk ? "#ffd166" : "#d9474f"
                        font.family: "Consolas"; font.pixelSize: 15; font.bold: true }
                 Text { width: parent.width; horizontalAlignment: Text.AlignHCenter
-                       text: win.v.modelInfo || ""; color: "#4E9C78"; font.family: "Consolas"; font.pixelSize: 14 }
+                       text: win.v.modelInfo || ""; color: "#4f8a69"; font.family: "Consolas"; font.pixelSize: 14 }
             }
         }
 
         /* ===== ресурсы ===== */
         Caption { x: 430; y: 146; width: 110; height: 24; text: "VRAM" }
         SegBar { x: 430; y: 174; width: 110; height: 590; frac: win.v.vramFrac || 0 }
-        Readout { x: 420; y: 770; width: 130; height: 26; text: win.v.vramText || "" }
+        Text { x: 410; y: 770; width: 150; horizontalAlignment: Text.AlignHCenter; text: win.v.vramText || ""
+               color: "#7fd8a4"; font.family: "Consolas"; font.pixelSize: 14 }
         Caption { x: 570; y: 146; width: 110; height: 24; text: "RAM" }
         SegBar { x: 570; y: 174; width: 110; height: 590; frac: win.v.ramFrac || 0 }
-        Readout { x: 560; y: 770; width: 130; height: 26; text: win.v.ramText || "" }
+        Text { x: 550; y: 770; width: 150; horizontalAlignment: Text.AlignHCenter; text: win.v.ramText || ""
+               color: "#7fd8a4"; font.family: "Consolas"; font.pixelSize: 14 }
 
         ConsoleButton {
             x: 430; y: 808; width: 250; height: 64; fontSize: 26
             text: win.v.state === "loading" ? "LOADING" : "RUN"
-            on: !!win.v.running; hasLed: true
+            base: "#2fa866"; on: !!win.v.running; onTextColor: "#ffffff"
             onClicked: term.run()
         }
         Panel {
@@ -214,7 +197,7 @@ Window {
             Row {
                 anchors.centerIn: parent; spacing: 18
                 Dial { width: 96; height: 96; value: win.v.gpu || 0 }
-                Rectangle { width: 2; height: 80; anchors.verticalCenter: parent.verticalCenter; color: "#123124" }
+                Rectangle { width: 2; height: 80; anchors.verticalCenter: parent.verticalCenter; color: "#22402f" }
                 Dial { width: 96; height: 96; value: win.v.cpu || 0 }
             }
         }
@@ -240,7 +223,7 @@ Window {
                 Text {
                     anchors.centerIn: parent; visible: logModel.count === 0
                     text: "engine is idle\npick a model and press RUN"; horizontalAlignment: Text.AlignHCenter
-                    color: "#4E9C78"; font.family: "Consolas"; font.pixelSize: 17; lineHeight: 1.4
+                    color: "#3d5f4d"; font.family: "Consolas"; font.pixelSize: 17; lineHeight: 1.4
                 }
             }
             Connections {
@@ -254,50 +237,48 @@ Window {
         }
 
         /* ===== правая колонка: скорость, управление, контекст ===== */
-        Meter { x: 1340; y: 230; label: "IN"; tps: win.v.inTps || "—"; sub: win.v.inTok || "" }
-        Meter { x: 1340; y: 370; label: "OUT"; tps: win.v.outTps || "—"; sub: win.v.outTok || "" }
+        Meter { x: 1320; y: 230; label: "IN"; tps: win.v.inTps || "—"; sub: win.v.inTok || "" }
+        Meter { x: 1320; y: 370; label: "OUT"; tps: win.v.outTps || "—"; sub: win.v.outTok || "" }
 
         ConsoleButton { x: 1350; y: 600; width: 200; height: 60; fontSize: 24; text: "EJECT"
                         active: !!win.v.running; onClicked: term.eject() }
         ConsoleButton { x: 1350; y: 700; width: 200; height: 60; fontSize: 24; text: "EXIT"
-                        onClicked: term.exitApp() }
+                        base: "#b8323b"; onClicked: term.exitApp() }
 
-        Readout { x: 1668; y: 116; width: 104; height: 26; text: win.v.ctxMaxText || ""; textColor: "#4E9C78" }
+        Text { x: 1650; y: 120; width: 140; horizontalAlignment: Text.AlignHCenter; text: win.v.ctxMaxText || ""
+               color: "#4f8a69"; font.family: "Consolas"; font.pixelSize: 14 }
         SegBar { x: 1665; y: 146; width: 110; height: 790; segs: 46; frac: win.v.ctxFrac || 0 }
-        Readout { x: 1668; y: 940; width: 104; height: 26; text: win.v.ctxText || "0"; size: 16; bold: true }
+        Text { x: 1650; y: 942; width: 140; horizontalAlignment: Text.AlignHCenter; text: win.v.ctxText || "0"
+               color: "#9ff0bf"; font.family: "Consolas"; font.pixelSize: 16; font.bold: true }
         Caption { x: 1650; y: 966; width: 140; height: 24; text: "CONTEXT" }
 
         /* ===== статус ===== */
         Panel {
-            x: 560; y: 1080; width: 720; height: 40; grid: false
+            x: 560; y: 1080; width: 720; height: 40
             readonly property var st: win.v.status || ({})
             Row {
                 x: 14; anchors.verticalCenter: parent.verticalCenter; spacing: 14
-                Item {   // LED состояния
-                    width: 10; height: 10; anchors.verticalCenter: parent.verticalCenter
-                    Rectangle {
-                        id: stLed; anchors.fill: parent; radius: 5
-                        color: parent.parent.parent.st.dot === "off" ? "#FF2A2A" : parent.parent.parent.st.dot === "warn" ? "#FFB020" : "#19F0D8"
-                    }
-                    MultiEffect { source: stLed; anchors.fill: stLed; shadowEnabled: true; shadowColor: stLed.color
-                                  shadowHorizontalOffset: 0; shadowVerticalOffset: 0; blurMax: 16; shadowBlur: 1; shadowOpacity: 1 }
+                Rectangle {
+                    width: 10; height: 10; radius: 5; anchors.verticalCenter: parent.verticalCenter
+                    color: parent.parent.st.dot === "off" ? "#d9474f" : parent.parent.st.dot === "warn" ? "#f0a020" : "#2fa866"
+                    Rectangle { anchors.centerIn: parent; width: 20; height: 20; radius: 10; color: parent.color; opacity: .3; z: -1 }
                 }
-                Text { text: parent.parent.st.label || ""; color: "#8DFFC4"; font.family: "Consolas"; font.pixelSize: 15; font.bold: true; font.letterSpacing: 1.2 }
-                Text { text: parent.parent.st.feed || ""; color: "#8DFFC4"; font.family: "Consolas"; font.pixelSize: 15 }
-                Text { text: parent.parent.st.clock || ""; color: "#4E9C78"; font.family: "Consolas"; font.pixelSize: 15 }
+                Text { text: parent.parent.st.label || ""; color: "#7fd8a4"; font.family: "Consolas"; font.pixelSize: 15; font.bold: true; font.letterSpacing: 1.2 }
+                Text { text: parent.parent.st.feed || ""; color: "#7fd8a4"; font.family: "Consolas"; font.pixelSize: 15 }
+                Text { text: parent.parent.st.clock || ""; color: "#4f8a69"; font.family: "Consolas"; font.pixelSize: 15 }
             }
             Text {
                 anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
                 width: 300; horizontalAlignment: Text.AlignRight; elide: Text.ElideLeft
-                text: parent.st.msg || ""; color: parent.st.msgColor || "#FFB020"
+                text: parent.st.msg || ""; color: parent.st.msgColor || "#ffd166"
                 font.family: "Consolas"; font.pixelSize: 15
             }
         }
 
         // уголок для изменения размера окна
         Item {
-            x: 1740; y: 1006; width: 50; height: 50
-            Repeater { model: 3; Rectangle { x: 44 - (index + 1) * 12; y: 40; width: (index + 1) * 12; height: 2; rotation: -45; transformOrigin: Item.Right; color: "#558A9096" } }
+            x: 1760; y: 985; width: 50; height: 50
+            Repeater { model: 3; Rectangle { x: 44 - (index + 1) * 12; y: 40; width: (index + 1) * 12; height: 2; rotation: -45; transformOrigin: Item.Right; color: "#55ffffff" } }
             MouseArea { anchors.fill: parent; cursorShape: Qt.SizeFDiagCursor; onPressed: win.startSystemResize(Qt.RightEdge | Qt.BottomEdge) }
         }
 
@@ -317,66 +298,46 @@ Window {
                     delegate: Rectangle {
                         readonly property bool cur: modelData.name === win.v.modelName
                         width: modelList.width; height: 46; radius: 6
-                        color: cur ? "#1C4A36" : rowMa.containsMouse ? "#0E2419" : "transparent"
+                        color: cur ? "#2c5a43" : rowMa.containsMouse ? "#16271f" : "transparent"
                         Column {
                             x: 12; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 120
                             Text { width: parent.width; elide: Text.ElideMiddle; text: modelData.name
-                                   color: cur ? "#19F0D8" : "#8DFFC4"; font.family: "Consolas"; font.pixelSize: 16; font.bold: true }
+                                   color: cur ? "#ffd166" : "#9ff0bf"; font.family: "Consolas"; font.pixelSize: 16; font.bold: true }
                             Text { width: parent.width; elide: Text.ElideMiddle; text: modelData.dir
-                                   color: "#4E9C78"; font.family: "Consolas"; font.pixelSize: 12 }
+                                   color: "#4f8a69"; font.family: "Consolas"; font.pixelSize: 12 }
                         }
                         Text { anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter
-                               text: modelData.size; color: "#8DFFC4"; font.family: "Consolas"; font.pixelSize: 15 }
+                               text: modelData.size; color: "#7fd8a4"; font.family: "Consolas"; font.pixelSize: 15 }
                         MouseArea { id: rowMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                     onClicked: { term.pickModel(modelData.path); modelDlg.close() } }
                     }
                     Text { anchors.centerIn: parent; visible: modelList.count === 0; text: "no .gguf files in this folder — use MODEL PATH"
-                           color: "#4E9C78"; font.family: "Consolas"; font.pixelSize: 16 }
+                           color: "#3d5f4d"; font.family: "Consolas"; font.pixelSize: 16 }
                 }
             }
         }
 
-        // переключатель: алюминиевые клавиши, у выбранной горит LED
         component Choice: Item {
             id: ch
             property string label
             property var options: []
             property string value
             width: parent ? parent.width : 600; height: 48
-            Text { anchors.verticalCenter: parent.verticalCenter; text: ch.label; color: "#8A9096"; style: Text.Sunken; styleColor: "#000000"
-                   font.family: "Bahnschrift"; font.weight: Font.DemiBold; font.pixelSize: 16; font.letterSpacing: 1.6 }
+            Text { anchors.verticalCenter: parent.verticalCenter; text: ch.label; color: "#9aa1ad"
+                   font.family: "Segoe UI"; font.pixelSize: 16; font.letterSpacing: 1 }
             Rectangle {
                 anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
-                width: 360; height: 40; radius: 6; color: "#050607"; border.color: "#000000"; border.width: 1
-                Rectangle { x: 6; y: parent.height - 1; width: parent.width - 12; height: 1; color: "#30AEB5BC" }
+                width: 360; height: 40; radius: 20; color: "#262a33"; border.color: "#14161b"; border.width: 1
                 Row {
                     anchors.fill: parent; anchors.margins: 3; spacing: 3
                     Repeater {
                         model: ch.options
                         Rectangle {
-                            id: seg
-                            readonly property bool sel: ch.value === modelData
-                            width: (parent.width - 3 * (ch.options.length - 1)) / ch.options.length; height: parent.height; radius: 4
-                            y: segMa.pressed ? 1 : 0
-                            gradient: Gradient {
-                                GradientStop { position: 0; color: seg.sel ? "#5E646A" : segMa.containsMouse ? "#33383D" : "#24282C" }
-                                GradientStop { position: .45; color: seg.sel ? "#3C4146" : "#1D2024" }
-                                GradientStop { position: 1; color: seg.sel ? "#2A2E32" : "#141618" }
-                            }
-                            Rectangle { x: 1; y: 1; width: parent.width - 2; height: 1; radius: 1; color: seg.sel ? "#80AEB5BC" : "#22AEB5BC" }
-                            Item {
-                                id: segLed
-                                anchors.fill: parent; z: 2
-                                Rectangle { width: 6; height: 6; radius: 3; x: 10; anchors.verticalCenter: parent.verticalCenter
-                                            color: segMa.pressed ? "#FF2A2A" : seg.sel ? "#19F0D8" : "#14201F" }
-                                Text { anchors.centerIn: parent; anchors.horizontalCenterOffset: 4; text: modelData.toUpperCase()
-                                       color: segMa.pressed ? "#FF2A2A" : seg.sel ? "#19F0D8" : "#809C99"
-                                       font.family: "Bahnschrift"; font.weight: Font.DemiBold; font.pixelSize: 15; font.letterSpacing: 1.6 }
-                            }
-                            MultiEffect { source: segLed; anchors.fill: segLed; visible: seg.sel || segMa.pressed; z: 1
-                                          shadowEnabled: true; shadowColor: segMa.pressed ? "#FF2A2A" : "#19F0D8"
-                                          shadowHorizontalOffset: 0; shadowVerticalOffset: 0; blurMax: 14; shadowBlur: .7; shadowOpacity: .9 }
-                            MouseArea { id: segMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: ch.value = modelData }
+                            width: (parent.width - 3 * (ch.options.length - 1)) / ch.options.length; height: parent.height; radius: height / 2
+                            color: ch.value === modelData ? "#33ffffff" : "transparent"
+                            Text { anchors.centerIn: parent; text: modelData.toUpperCase(); color: "#cfd3dc"; opacity: ch.value === modelData ? 1 : .5
+                                   font.family: "Segoe UI"; font.pixelSize: 15; font.bold: true; font.letterSpacing: 1.2 }
+                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: ch.value = modelData }
                         }
                     }
                 }
@@ -386,7 +347,7 @@ Window {
             id: advDlg
             title: "ADVANCED"
             minWidth: 760
-            buttons: [{ text: "SAVE", role: "primary" }, { text: "CANCEL", role: "cancel" }]
+            buttons: [{ text: "SAVE", color: "#2fa866", role: "primary" }, { text: "CANCEL", role: "cancel" }]
             onButton: (i) => {
                 if (i === 0) term.saveAdvanced({ engine: advEngine.text, threads: advThreads.text, gpuLayers: advLayers.text,
                                                  flashAttn: advFa.value, vision: advVision.value, moeCache: advMoe.value,
@@ -397,15 +358,15 @@ Window {
             Input { id: advLayers; label: "GPU LAYERS"; placeholder: "auto" }
             Input { id: advThreads; label: "CPU THREADS"; placeholder: "auto" }
             Choice { id: advFa; label: "FLASH ATTENTION"; options: ["on", "auto", "off"] }
-            Choice { id: advKv; label: "KV CACHE"; options: ["q8_0", "f16"] }
+            Choice { id: advKv; label: "KV CACHE"; options: ["q8_0", "q4_0", "f16"] }
             Choice { id: advMoe; label: "MOE CACHE"; options: ["auto", "on", "off"] }
             Choice { id: advMtp; label: "MTP (SPECULATIVE)"; options: ["auto", "on", "off"] }
             Choice { id: advReason; label: "REASONING"; options: ["on", "off"] }
             Choice { id: advVision; label: "VISION (MMPROJ)"; options: ["on", "off"] }
             Input { id: advExtra; label: "EXTRA ARGS"; placeholder: "e.g. --temp 0.6" }
-            Text { width: parent.width; wrapMode: Text.WordWrap; color: "#8A9096"; font.family: "Consolas"; font.pixelSize: 13
+            Text { width: parent.width; wrapMode: Text.WordWrap; color: "#4f8a69"; font.family: "Consolas"; font.pixelSize: 13
                    text: "auto = Unsloth Studio rules. GPU LAYERS auto: the engine fits what it can into VRAM, the rest of the MoE experts stays in RAM. " +
-                         "KV CACHE q8_0: context takes half the VRAM, the rest goes to the expert cache. " +
+                         "KV CACHE q8_0: context takes half the VRAM, the rest goes to the expert cache; q4_0 halves it again (1M context on MSI Claw). " +
                          "MOE CACHE auto: hot experts cached in VRAM for Qwen4 when experts spill. MTP auto: built-in draft head up to 256K context. " +
                          "Changes apply on next RUN." }
         }
@@ -415,20 +376,22 @@ Window {
             id: tr
             property alias label: tin.label
             property alias text: tin.text
+            signal edited()   // изменил пользователь, а не openServer()
             width: parent ? parent.width : 600; spacing: 4
             Input { id: tin; placeholder: "empty" }
+            Connections { target: tin.input; function onTextEdited() { tr.edited() } }
             Row {
                 anchors.right: parent.right; spacing: 10
-                ConsoleButton { width: 130; height: 36; fontSize: 14; text: "GENERATE"; onClicked: tin.text = term.newToken() }
+                ConsoleButton { width: 130; height: 36; fontSize: 14; text: "GENERATE"; onClicked: { tin.text = term.newToken(); tr.edited() } }
                 ConsoleButton { width: 130; height: 36; fontSize: 14; text: "COPY"; active: tin.text !== ""
-                                onClicked: { tin.input.selectAll(); tin.input.copy(); tin.input.deselect(); term.say("token copied", "#8DFFC4") } }
+                                onClicked: { tin.input.selectAll(); tin.input.copy(); tin.input.deselect(); term.say("token copied", "#7fd8a4") } }
             }
         }
         Dialog {
             id: srvDlg
             title: "SERVER SETTINGS"
             minWidth: 760
-            buttons: [{ text: "SAVE", role: "primary" }, { text: "CANCEL", role: "cancel" }]
+            buttons: [{ text: "SAVE", color: "#2fa866", role: "primary" }, { text: "CANCEL", role: "cancel" }]
             onButton: (i) => {
                 if (i === 0) term.saveServer({ host: srvIf.host, port: srvPort.text, auth: srvAuth.value,
                                                bearerToken: srvBearer.text, accessToken: srvAccess.text })
@@ -437,8 +400,8 @@ Window {
             Input { id: srvPort; label: "PORT"; placeholder: "8080" }
             Item {
                 width: parent.width; height: 30
-                Text { anchors.verticalCenter: parent.verticalCenter; text: "LISTEN ON"; color: "#8A9096"; style: Text.Sunken; styleColor: "#000000"
-                       font.family: "Bahnschrift"; font.weight: Font.DemiBold; font.pixelSize: 16; font.letterSpacing: 1.6 }
+                Text { anchors.verticalCenter: parent.verticalCenter; text: "LISTEN ON"; color: "#9aa1ad"
+                       font.family: "Segoe UI"; font.pixelSize: 16; font.letterSpacing: 1 }
                 ConsoleButton { anchors.right: parent.right; width: 130; height: 30; fontSize: 14; text: "REFRESH"
                                 onClicked: srvIf.model = term.interfaces() }
             }
@@ -452,30 +415,31 @@ Window {
                     delegate: Rectangle {
                         readonly property bool sel: modelData.ip === srvIf.host
                         width: srvIf.width; height: 40; radius: 6
-                        color: sel ? "#1C4A36" : ifMa.containsMouse ? "#0E2419" : "transparent"
+                        color: sel ? "#2c5a43" : ifMa.containsMouse ? "#16271f" : "transparent"
                         Rectangle {   // галочка
                             x: 10; anchors.verticalCenter: parent.verticalCenter; width: 22; height: 22; radius: 4
-                            color: "#030907"; border.color: sel ? "#19F0D8" : "#2F6A50"; border.width: 2
-                            Text { anchors.centerIn: parent; visible: sel; text: "✓"; color: "#19F0D8"; font.pixelSize: 17; font.bold: true }
+                            color: "#0a0f0d"; border.color: sel ? "#9ff0bf" : "#3d5f4d"; border.width: 2
+                            Text { anchors.centerIn: parent; visible: sel; text: "✓"; color: "#9ff0bf"; font.pixelSize: 17; font.bold: true }
                         }
                         Text { x: 44; width: 190; anchors.verticalCenter: parent.verticalCenter; text: modelData.ip
-                               color: sel ? "#19F0D8" : "#8DFFC4"; font.family: "Consolas"; font.pixelSize: 17; font.bold: true }
+                               color: sel ? "#ffd166" : "#9ff0bf"; font.family: "Consolas"; font.pixelSize: 17; font.bold: true }
                         Text { x: 240; width: parent.width - 252; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight
-                               text: modelData.name; color: "#4E9C78"; font.family: "Consolas"; font.pixelSize: 14 }
+                               text: modelData.name; color: "#7fd8a4"; font.family: "Consolas"; font.pixelSize: 14 }
                         MouseArea { id: ifMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                                     onClicked: srvIf.host = modelData.ip }
                     }
                 }
             }
             Choice { id: srvAuth; label: "AUTHENTICATION"; options: ["on", "off"] }
-            TokenRow { id: srvBearer; label: "BEARER TOKEN" }
-            TokenRow { id: srvAccess; label: "ACCESS TOKEN" }
-            Text { width: parent.width; wrapMode: Text.WordWrap; color: "#8A9096"; font.family: "Consolas"; font.pixelSize: 13
+            // ввели токен — значит, нужна проверка: включаем её сами (выключить можно вручную)
+            TokenRow { id: srvBearer; label: "BEARER TOKEN"; onEdited: if (text !== "") srvAuth.value = "on" }
+            TokenRow { id: srvAccess; label: "ACCESS TOKEN"; onEdited: if (text !== "") srvAuth.value = "on" }
+            Text { width: parent.width; wrapMode: Text.WordWrap; color: "#4f8a69"; font.family: "Consolas"; font.pixelSize: 13
                    text: "AUTHENTICATION on: the engine answers only requests carrying one of the tokens, sent as " +
                          "\"Authorization: Bearer <token>\" or \"X-Api-Key: <token>\". Both tokens are accepted the same way — " +
                          "put the ACCESS TOKEN into harnesses that insist on an \"Access token\" field. " +
-                         "AUTHENTICATION off: any token (or none) is accepted. LISTEN ON: 0.0.0.0 opens the server to your network — keep AUTHENTICATION on. " +
-                         "Changes apply on next RUN." }
+                         "Entering a token turns AUTHENTICATION on. Off: any token (or none) is accepted — allowed only on 127.0.0.1; " +
+                         "on a network address the engine will not start without a token. Changes apply on next RUN (EJECT first)." }
         }
     }
 

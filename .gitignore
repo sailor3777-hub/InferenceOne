@@ -4,3 +4,5 @@ engine/
 __pycache__/
 *.pyc
 *.gguf
+engine-vulkan/
+CLAW-PROMPT.md

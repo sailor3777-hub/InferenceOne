@@ -30,8 +30,26 @@ class _MemStatus(ctypes.Structure):
 
 
 def _gpu_total_bytes():
-    """Объём видеопамяти самой большой видеокарты (из реестра драйвера)."""
-    best = 0
+    return _gpu_info()[0]
+
+
+def gpu_names():
+    return _gpu_info()[1]
+
+
+def is_integrated(name):
+    """Встроенная графика: память общая с ОЗУ (Intel Arc 1x0V / Iris / UHD, AMD Radeon 7x0M/8x0M/8060S)."""
+    n = name.lower()
+    if "intel" in n:
+        return not re.search(r"arc\(tm\) [ab]\d{3}\b", n)   # A770 / B580 — дискретные
+    if "radeon" in n:
+        return not re.search(r"\b(rx|pro w)\b|radeon\(tm\) pro", n)
+    return False
+
+
+def _gpu_info():
+    """(объём видеопамяти самой большой видеокарты, [имена адаптеров]) — из реестра драйвера."""
+    best, names = 0, []
     path = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
     try:
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path) as cls:
@@ -44,6 +62,10 @@ def _gpu_total_bytes():
                 i += 1
                 try:
                     with winreg.OpenKey(cls, sub) as k:
+                        try:
+                            names.append(str(winreg.QueryValueEx(k, "DriverDesc")[0]))
+                        except OSError:
+                            pass
                         v, _ = winreg.QueryValueEx(k, "HardwareInformation.qwMemorySize")
                         if isinstance(v, bytes):
                             v = int.from_bytes(v, "little")
@@ -52,7 +74,7 @@ def _gpu_total_bytes():
                     pass
     except OSError:
         pass
-    return best
+    return best, names
 
 
 class SysMon:
@@ -63,7 +85,8 @@ class SysMon:
         if self.ok:
             for key, path in (("cpu", r"\Processor(_Total)\% Processor Time"),
                               ("gpu", r"\GPU Engine(*)\Utilization Percentage"),
-                              ("vram", r"\GPU Adapter Memory(*)\Dedicated Usage")):
+                              ("vram", r"\GPU Adapter Memory(*)\Dedicated Usage"),
+                              ("shared", r"\GPU Adapter Memory(*)\Shared Usage")):
                 h = wintypes.HANDLE()
                 if _pdh.PdhAddEnglishCounterW(self.query, path, None, ctypes.byref(h)) == 0:
                     self.counters[key] = h
@@ -100,6 +123,9 @@ class SysMon:
             if "vram" in self.counters:
                 vals = [v for _, v in self._array(self.counters["vram"])]
                 out["vram_used"] = int(max(vals, default=0))   # одна карта — берём самый занятый адаптер
+            if not out["vram_used"] and "shared" in self.counters:
+                # встроенная графика (MSI Claw, Arc 140V): своей памяти нет, всё в «общей» — её и показываем
+                out["vram_used"] = int(max((v for _, v in self._array(self.counters["shared"])), default=0))
         ms = _MemStatus()
         ms.dwLength = ctypes.sizeof(_MemStatus)
         if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms)):

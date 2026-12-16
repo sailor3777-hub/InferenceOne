@@ -1,16 +1,21 @@
 // Поле ввода ◀ значение ▶. Клик по стрелке — шаг, удержание — быстрая прокрутка.
 import QtQuick
 
-Panel {
+Rectangle {
     id: root
     property string key: ""
     property string value: ""
     property bool locked: false
-    grid: false
-    border.color: input.activeFocus ? "#19F0D8" : "#000000"
+    color: "#0f1a16"; radius: 10
+    border.color: input.activeFocus ? "#3f7a5a" : "#0a0b0d"; border.width: 3
 
     onValueChanged: if (!input.activeFocus) input.text = value
     Component.onCompleted: input.text = value
+
+    Rectangle {
+        x: 3; y: 3; width: parent.width - 6; height: 14; radius: 7
+        gradient: Gradient { GradientStop { position: 0; color: "#80000000" } GradientStop { position: 1; color: "#00000000" } }
+    }
 
     component Arrow: Text {
         id: arr
@@ -18,7 +23,7 @@ Panel {
         width: 46; height: root.height
         horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
         text: dir < 0 ? "◀" : "▶"
-        color: am.pressed ? "#FF2A2A" : "#19F0D8"; opacity: am.containsMouse || am.pressed ? 1 : .55
+        color: "#9ff0bf"; opacity: am.containsMouse ? 1 : .5
         font.pixelSize: 16
         visible: !root.locked
         Timer {
@@ -39,8 +44,8 @@ Panel {
         id: input
         anchors.fill: parent; anchors.leftMargin: 46; anchors.rightMargin: 46
         horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
-        color: root.locked ? "#FFB020" : "#8DFFC4"
-        selectionColor: "#1C4A36"
+        color: root.locked ? "#ffd166" : "#9ff0bf"
+        selectionColor: "#2c5a43"
         font.family: "Consolas"; font.pixelSize: 28; font.bold: true
         readOnly: root.locked
         clip: true

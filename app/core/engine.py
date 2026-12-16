@@ -10,7 +10,7 @@ import time
 
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 
-from .sysmon import SysMon
+from .sysmon import SysMon, gpu_names, is_integrated
 
 from .gguf import read_header
 
@@ -18,10 +18,39 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 DATA_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "InferenceOne")
 SETTINGS = os.path.join(DATA_DIR, "settings.json")
 KEYS_FILE = os.path.join(DATA_DIR, "api-keys.txt")   # токены для --api-key-file: не светятся ни в логе, ни в списке процессов
-DEFAULT_ENGINE = os.path.join(ROOT, "engine", "llama-server.exe")   # движок лежит рядом с программой
+# Движки лежат рядом с программой: engine\ — ROCm/HIP (Radeon RX 6750 XT), engine-vulkan\ — Vulkan (MSI Claw, Arc 140V и всё прочее)
+HIP_ENGINE = os.path.join(ROOT, "engine", "llama-server.exe")
+VULKAN_ENGINE = os.path.join(ROOT, "engine-vulkan", "llama-server.exe")
+GPUS = gpu_names()
+UMA = any(is_integrated(n) for n in GPUS) and not any("radeon rx" in n.lower() for n in GPUS)   # память GPU = ОЗУ
+
+
+def _pick_engine():
+    want_hip = any("radeon" in n.lower() and not is_integrated(n) for n in GPUS)
+    order = (HIP_ENGINE, VULKAN_ENGINE) if want_hip else (VULKAN_ENGINE, HIP_ENGINE)
+    return next((p for p in order if os.path.isfile(p)), order[0])
+
+
+DEFAULT_ENGINE = _pick_engine()
+MODEL_REL = r"AtomicChat\Qwen4-35B-A3B-Uncensored-GGUF\Qwen4-35B-A3B-Uncensored-AD-Q4_K_M.gguf"
+LLM_DIR = next((d for d in (r"E:\LLMs", r"C:\LLMs", r"D:\LLMs") if os.path.isdir(d)), r"C:\LLMs")
 
 # Правила запуска, перенятые у Unsloth Studio (backend/core/inference/llama_cpp.py):
 FIT_TARGET_MIB = 512            # запас видеопамяти, который --fit оставляет свободным
+# Встроенная графика (MSI Claw, Arc 140V): «VRAM» — это та же ОЗУ, Vulkan лишь ограничивает её бюджетом (18 ГиБ).
+# Ничего не резервируется заранее, но всё, что взял GPU, уже не достанется ОЗУ — и наоборот. Два режима:
+#  • модель влезает в GPU целиком (Qwen3.8 14 ГиБ): грузим без mmap — веса живут только в GPU-памяти.
+#    С mmap Windows держала бы ещё и страницы файла (замер: GPU 13.3 + страницы ~7 ГиБ, свободно 0.16 ГиБ,
+#    3700 подкачек/с → 5 t/s);
+#  • не влезает (Qwen4 36 ГиБ, из них 13 ГиБ PLE): -lm mmap --no-host --no-repack — PLE и эксперты на CPU
+#    читаются из файла по мере надобности; GPU берёт не больше, чем позволяет реально свободная ОЗУ.
+#    --no-repack обязателен: --no-host включает перепаковку CPU-экспертов в частную память (+9.5 ГиБ, которые
+#    Windows не может вытеснить; замер 1M: загрузка 49 → 29 с, промпт 76 → 94 t/s, ответ 9.0 → 9.5 t/s).
+#    Дальше упираемся в объём ОЗУ: на 1M KV 7.1 ГиБ + 23 ГиБ весов > 32 ГиБ, часть весов всегда с диска.
+UMA_HEADROOM = 3 * 2**30        # ОЗУ, которую оставляем Windows и остальным программам
+UMA_KV_ALLOWANCE = 2 * 2**30    # прикидка на KV-кэш и буферы вычислений, когда решаем «влезает ли целиком»
+UMA_SPILL_PAGES = 8 * 2**30     # при «пролитой» модели: ОЗУ под страницы PLE/экспертов на CPU (+ запас Windows)
+UMA_SPILL_FIT_TARGET_MIB = 4096 # и не меньше этого запаса для --fit (замер Qwen4 1M: 2048 → 9.0 t/s, 4096 → 10.2, 6144 → 8.6)
 MTP_MIN_RESIDENT_SHARE = 0.5    # MTP окупается, только если в VRAM хотя бы половина экспертов
 SPILLED_MTP_DRAFT_N_MAX = 1     # эксперты в ОЗУ: один черновой токен выигрывает, два — проигрывают
 QWEN4_MTP_DRAFT_N_MAX = 2       # Qwen4 целиком в VRAM — глубина 2
@@ -29,14 +58,16 @@ QWEN4_MTP_DRAFT_N_MAX = 2       # Qwen4 целиком в VRAM — глубин�
 #   128K: 41.2 → 43.4 с MTP;  256K: 23.9 → 39.7 с MTP;  500K: 24.2 → 14.4 с MTP (MTP съедает кэш экспертов).
 # Поэтому при кэше экспертов MTP включается и ниже порога Studio, но только до этого контекста:
 MTP_SPILLED_MAX_CTX = 262144
-CTX_STEPS = [2048, 4096, 8192, 16384, 32768, 65536, 100000, 131072, 262144]
+CTX_STEPS = [2048, 4096, 8192, 16384, 32768, 65536, 100000, 131072, 262144, 524288, 1048576]
 LOG_MAX = 4000
 GB = 2 ** 30
 
 DEFAULTS = {
-    "folder": "",           # папка с моделями — выбирается в интерфейсе
-    "model": "",            # файл .gguf — выбирается в интерфейсе
-    "ctx": 131072,          # 128K — оптимум для RX 6750 XT: остаётся ~5 ГБ VRAM под кэш экспертов (37 t/s)
+    "folder": LLM_DIR,
+    "model": os.path.join(LLM_DIR, MODEL_REL),
+    # 128K — оптимум для RX 6750 XT: остаётся ~5 ГБ VRAM под кэш экспертов (37 t/s).
+    # MSI Claw (Arc 140V, 32 ГБ): полный 1M — с KV q4_0 все 41 слой на GPU (KV 7.1 ГиБ), 89 t/s промпт / 10 t/s ответ
+    "ctx": 1048576 if UMA else 131072,
     "address": "127.0.0.1:8080",
     "engine": DEFAULT_ENGINE,
     "threads": "",          # пусто — движок решает сам
@@ -45,7 +76,9 @@ DEFAULTS = {
     "vision": "off",        # on — подключить mmproj-*.gguf из папки модели (он остаётся в ОЗУ)
     "moeCache": "auto",     # кэш горячих экспертов в VRAM; auto — для Qwen4, когда эксперты не влезли
     "mtp": "auto",          # встроенная MTP-голова; auto — правило Studio + замеры на RX 6750 XT (см. MTP_SPILLED_MAX_CTX)
-    "kvCache": "q8_0",      # сжатие контекста: q8_0 вдвое меньше f16 → больше VRAM под кэш экспертов
+    # сжатие контекста: q8_0 вдвое меньше f16 → больше VRAM под кэш экспертов.
+    # На Claw q4_0: при q8_0 1M контекста влезает лишь 17–25 слоёв из 41 → промпт 42 t/s вместо 89
+    "kvCache": "q4_0" if UMA else "q8_0",
     "reasoning": "on",
     "extra": "",
     "auth": "off",          # on — движок пускает только запросы с одним из токенов ниже
@@ -64,8 +97,15 @@ RE_STOP = re.compile(r"stop processing: n_tokens = (\d+)")
 RE_LISTEN = re.compile(r"listening on (http\S+)")
 RE_LEVEL = re.compile(r"^[\d.]+ ([EWID]) ")
 # Сброс драйвера видеокарты Windows (TDR): операция на GPU шла дольше порога, драйвер перезапущен
-RE_GPU_RESET = re.compile(r"ROCm error|CUDA error|unspecified launch failure|hipErrorLaunchFailure|device lost|ErrorDeviceLost", re.I)
+RE_GPU_RESET = re.compile(r"ROCm error|CUDA error|unspecified launch failure|hipErrorLaunchFailure|device lost|"
+                          r"ErrorDeviceLost|VK_ERROR_DEVICE_LOST", re.I)
 RE_SPLIT = re.compile(r"-(\d{5})-of-\d{5}\.gguf$", re.I)
+
+
+def _is_local(address):
+    """Адрес виден только с этого ПК?"""
+    host = address.rpartition(":")[0].lower()
+    return host == "localhost" or host.startswith("127.")
 
 
 def _gb(b):
@@ -111,8 +151,9 @@ class Engine(QObject):
         self._load()
         self.ctx_text = str(self.cfg["ctx"])
         self.state = "off"           # off | loading | ready | error
-        self.msg, self.msg_color = "", "#FFB020"
+        self.msg, self.msg_color = "", "#ffd166"
         self.proc = None
+        self.live_auth = []          # ключи, с которыми запущен текущий движок ([] — пускает всех)
         self.pending, self.lock = [], threading.Lock()
         self.reset_stats()
         self.mon = SysMon()
@@ -134,8 +175,12 @@ class Engine(QObject):
                 self.cfg.update({k: v for k, v in json.load(f).items() if k in DEFAULTS})
         except (OSError, ValueError):
             pass
-        if ".unsloth" in self.cfg["engine"].lower() and os.path.isfile(DEFAULT_ENGINE):
-            self.cfg["engine"] = DEFAULT_ENGINE   # больше не зависим от папки Unsloth
+        eng = os.path.normcase(os.path.abspath(self.cfg["engine"]))
+        ours = {os.path.normcase(HIP_ENGINE), os.path.normcase(VULKAN_ENGINE)}
+        if (".unsloth" in eng or eng in ours or not os.path.isfile(eng)) and os.path.isfile(DEFAULT_ENGINE):
+            self.cfg["engine"] = DEFAULT_ENGINE   # свой движок под эту машину: HIP на Radeon RX, Vulkan на Claw
+        if not os.path.isfile(self.cfg["model"]) and os.path.isfile(DEFAULTS["model"]):
+            self.cfg["folder"], self.cfg["model"] = DEFAULTS["folder"], DEFAULTS["model"]   # настройки с другого ПК
 
     def _save(self):
         os.makedirs(DATA_DIR, exist_ok=True)
@@ -185,7 +230,9 @@ class Engine(QObject):
             "adv": {k: cfg[k] for k in ADV_KEYS},
             "srv": dict({k: cfg[k] for k in SRV_KEYS}, host=cfg["address"].rpartition(":")[0],
                         port=cfg["address"].rpartition(":")[2]),
-            "authOn": cfg["auth"] == "on",
+            # пока движок работает — его настоящая защита, а не то, что сохранено на следующий RUN
+            "authOn": bool(self.live_auth if self.proc else self._keys()),
+            "authOpen": not (self.live_auth if self.proc else self._keys()) and not _is_local(cfg["address"]),
         }
         self.changed.emit()
 
@@ -199,7 +246,7 @@ class Engine(QObject):
     def v(self):
         return self.v_cache
 
-    def say(self, msg, color="#FFB020"):
+    def say(self, msg, color="#ffd166"):
         self.msg, self.msg_color = msg, color
         self._rebuild()
 
@@ -241,13 +288,13 @@ class Engine(QObject):
             self.cfg["folder"] = os.path.normpath(path)
             self._save()
             self.scan_models()
-            self.say(f"{len(self.models)} models in folder", "#8DFFC4")
+            self.say(f"{len(self.models)} models in folder", "#7fd8a4")
 
     @Slot(str)
     def pickModel(self, path):
         self.cfg["model"] = path
         self._save()
-        self.say("model selected", "#8DFFC4")
+        self.say("model selected", "#7fd8a4")
 
     # ---------- контекст (поле ◀ ▶) ----------
     @Slot(str, int)
@@ -286,9 +333,9 @@ class Engine(QObject):
         if re.fullmatch(r"[\w.\-]+:\d{2,5}", text):
             self.cfg["address"] = text
             self._save()
-            self.say("address saved" + (" — applies on next RUN" if self.proc else ""), "#8DFFC4")
+            self.say("address saved" + (" — applies on next RUN" if self.proc else ""), "#7fd8a4")
         else:
-            self.say("address must look like 127.0.0.1:8080", "#FF2A2A")
+            self.say("address must look like 127.0.0.1:8080", "#d9474f")
 
     @Slot("QVariantMap")
     def saveAdvanced(self, adv):
@@ -296,29 +343,39 @@ class Engine(QObject):
             if k in adv:
                 self.cfg[k] = str(adv[k]).strip()
         self._save()
-        self.say("advanced saved" + (" — applies on next RUN" if self.proc else ""), "#8DFFC4")
+        self.say("advanced saved" + (" — applies on next RUN" if self.proc else ""), "#7fd8a4")
 
     @Slot("QVariantMap")
     def saveServer(self, srv):
         port = str(srv.get("port", "")).strip()
         if not port.isdigit() or not 1 <= int(port) <= 65535:
-            self.say("port must be a number 1–65535", "#FF2A2A")
+            self.say("port must be a number 1–65535", "#d9474f")
             return
         tokens = {k: re.sub(r"\s", "", str(srv.get(k, ""))) for k in ("bearerToken", "accessToken")}
         auth = "on" if srv.get("auth") == "on" else "off"
         if auth == "on" and not any(tokens.values()):
-            self.say("auth is on — set at least one token", "#FF2A2A")
+            self.say("auth is on — set at least one token", "#d9474f")
             return
         if any("," in t for t in tokens.values()):
-            self.say("tokens cannot contain commas", "#FF2A2A")
+            self.say("tokens cannot contain commas", "#d9474f")
+            return
+        if any(t.startswith("#") for t in tokens.values()):
+            self.say("tokens cannot start with #", "#d9474f")   # в --api-key-file это комментарий: ключ бы пропал
             return
         host = str(srv.get("host", "")).strip() or self.cfg["address"].rpartition(":")[0] or "127.0.0.1"
         if not re.fullmatch(r"[\w.\-]+", host):
-            self.say("pick an interface", "#FF2A2A")
+            self.say("pick an interface", "#d9474f")
             return
         self.cfg.update(tokens, auth=auth, address=f"{host}:{port}")
         self._save()
-        self.say("server settings saved" + (" — applies on next RUN" if self.proc else ""), "#8DFFC4")
+        if self.proc and self._keys() != self.live_auth:
+            self.say("saved, NOT active yet — EJECT and RUN", "#f0a020")   # работающий движок ключи не перечитывает
+        elif auth == "off" and any(tokens.values()):
+            self.say("saved — auth is OFF, token is ignored", "#f0a020")
+        elif not self._keys() and not _is_local(self.cfg["address"]):
+            self.say("saved — network address needs auth ON", "#f0a020")
+        else:
+            self.say("server settings saved" + (" — applies on next RUN" if self.proc else ""), "#7fd8a4")
 
     @Slot(result="QVariantList")
     def interfaces(self):
@@ -343,14 +400,20 @@ class Engine(QObject):
     def newToken(self):
         return "sk-" + secrets.token_urlsafe(32)
 
+    def _keys(self):
+        """Токены, которые движок должен требовать; пусто — проверка выключена."""
+        if self.cfg["auth"] != "on":
+            return []
+        return list(dict.fromkeys(self.cfg[k] for k in ("bearerToken", "accessToken") if self.cfg[k]))
+
     def _auth_args(self):
         """Токены уходят движку файлом: в логе и в командной строке процесса их нет."""
-        keys = [self.cfg[k] for k in ("bearerToken", "accessToken") if self.cfg[k]] if self.cfg["auth"] == "on" else []
+        keys = self._keys()
         if not keys:
             return []
         os.makedirs(DATA_DIR, exist_ok=True)
         with open(KEYS_FILE, "w", encoding="utf-8") as f:
-            f.write("# InferenceOne — written on every RUN from SERVER SETTINGS\n" + "\n".join(dict.fromkeys(keys)) + "\n")
+            f.write("# InferenceOne — written on every RUN from SERVER SETTINGS\n" + "\n".join(keys) + "\n")
         return ["--api-key-file", KEYS_FILE]
 
     # ---------- движок ----------
@@ -375,11 +438,22 @@ class Engine(QObject):
         a = [c["engine"], "-m", c["model"], "--host", host, "--port", port,
              "-c", ctx, "--parallel", "1", "--no-context-shift",
              "--flash-attn", c["flashAttn"] or "on", "--jinja", "--no-webui",
-             "--cache-ram", "auto", "--reasoning", c["reasoning"] or "on"]
+             "--cache-ram", "0" if UMA else "auto",   # на Claw ОЗУ нужна под страницы экспертов
+             "--reasoning", c["reasoning"] or "on"]
+        size = self._model_bytes()
+        fit_target = FIT_TARGET_MIB
+        self._uma_mode = None
+        if UMA:
+            self.hw = self.mon.sample() if hasattr(self, "mon") else self.hw   # свежий замер: сколько ОЗУ свободно сейчас
+            fit_target, self._uma_mode = self._uma_layout(size)
+            if self._uma_mode == "spill":
+                a += ["--load-mode", "mmap", "--no-host", "--no-repack"]
+            else:
+                a += ["--load-mode", "none"]   # веса только в GPU-памяти, без второй копии в страницах файла
         auto_layers = c["gpuLayers"].lower() in ("", "auto")
         if auto_layers:
             # --fit раскладывает слои/экспертов по VRAM и ОЗУ сам; --fit-ctx не даёт ему урезать контекст
-            a += ["--fit", "on", "--fit-ctx", ctx, "--fit-target", str(FIT_TARGET_MIB)]
+            a += ["--fit", "on", "--fit-ctx", ctx, "--fit-target", str(fit_target)]
         else:
             a += ["-ngl", c["gpuLayers"], "--fit", "off"]
         if c["threads"]:
@@ -389,13 +463,13 @@ class Engine(QObject):
 
         # оценка, какая доля модели поместится в VRAM (у MoE почти весь вес — эксперты)
         vram = self.hw.get("vram_total") or 0
-        size = self._model_bytes()
-        resident = min(1.0, max(0.0, (vram - FIT_TARGET_MIB * 2**20 - 3 * GB) / size)) if size and vram else 0.0
+        resident = min(1.0, max(0.0, (vram - fit_target * 2**20 - 3 * GB) / size)) if size and vram else 0.0
         spills = resident < 1.0
 
         # кэш горячих экспертов: Studio включает его для Qwen4 всегда, когда эксперты не влезли в VRAM
         mc = c["moeCache"]
-        expert_cache = moe and auto_layers and (mc == "on" or (mc == "auto" and qwen4 and spills))
+        # на встроенной графике (UMA) «VRAM» — та же ОЗУ: кэш лишь задублирует экспертов, поэтому auto = выкл.
+        expert_cache = moe and auto_layers and (mc == "on" or (mc == "auto" and qwen4 and spills and not UMA))
         if expert_cache:
             a += ["--moe-cache-mib", "auto"]
 
@@ -408,7 +482,8 @@ class Engine(QObject):
         # Правило Studio — от ½ экспертов в VRAM; по замерам с кэшем экспертов выигрывает и ниже, до 256K контекста.
         has_head = (hdr.get("nextn_predict_layers") or 0) > 0
         mtp = c["mtp"]
-        auto_on = resident >= MTP_MIN_RESIDENT_SHARE or (expert_cache and int(c["ctx"]) <= MTP_SPILLED_MAX_CTX)
+        # MSI Claw (1M, q4_0): без MTP 10.2 t/s, глубина 1 — 6.7, глубина 2 — 5.4 → на встроенной графике auto = выкл.
+        auto_on = not UMA and (resident >= MTP_MIN_RESIDENT_SHARE or (expert_cache and int(c["ctx"]) <= MTP_SPILLED_MAX_CTX))
         if has_head and (mtp == "on" or (mtp == "auto" and auto_on)):
             depth = SPILLED_MTP_DRAFT_N_MAX if spills else (QWEN4_MTP_DRAFT_N_MAX if qwen4 else 2)
             a += ["--spec-type", "draft-mtp", "--spec-draft-n-max", str(depth)]
@@ -423,36 +498,57 @@ class Engine(QObject):
         a += self._auth_args()
         if c["extra"]:
             a += shlex.split(c["extra"], posix=False)
-        self._plan = f"{arch or '?'} · {resident:.0%} in VRAM (est.)" + (" · auth on" if "--api-key-file" in a else "")
+        backend = "Vulkan" if "engine-vulkan" in c["engine"].lower() else "HIP" if os.path.normcase(c["engine"]) == os.path.normcase(HIP_ENGINE) else "custom"
+        uma = {"full": " · iGPU: whole model in GPU memory", "spill": " · iGPU: part of the model read from file"}.get(self._uma_mode, "")
+        self._plan = (f"{arch or '?'} · {backend}{uma} · fit target {fit_target} MiB · "
+                      f"RAM free {_gb(self.hw['ram_total'] - self.hw['ram_used'])} GB · {resident:.0%} in VRAM (est.)"
+                      + (" · auth on" if "--api-key-file" in a else ""))
         return a
+
+    def _uma_layout(self, size):
+        """Встроенная графика: (--fit-target в МиБ, режим 'full' | 'spill') по реально свободной ОЗУ."""
+        hw = self.hw
+        avail = max(0, hw["ram_total"] - hw["ram_used"])           # свободная ОЗУ (вместе с вытесняемым standby)
+        gpu_free = max(0, hw["vram_total"] - hw["vram_used"])      # остаток бюджета Vulkan
+        budget = min(gpu_free - FIT_TARGET_MIB * 2**20, avail - UMA_HEADROOM)   # сколько GPU может взять, не душа ОЗУ
+        if self.cfg["vision"] == "on":
+            budget -= 1 * GB   # mmproj остаётся в ОЗУ
+        if size + UMA_KV_ALLOWANCE <= budget:
+            return max(FIT_TARGET_MIB, int((gpu_free - budget) / 2**20)), "full"
+        gpu_max = avail - UMA_SPILL_PAGES
+        return max(UMA_SPILL_FIT_TARGET_MIB, int((gpu_free - gpu_max) / 2**20)), "spill"
 
     @Slot()
     def run(self):
         if self.proc:
-            self.say("already running — EJECT first", "#FFB020")
+            self.say("already running — EJECT first", "#ffd166")
             return
         if not os.path.isfile(self.cfg["engine"]):
-            self.say("engine not found — set it in ADVANCED", "#FF2A2A")
+            self.say("engine not found — set it in ADVANCED", "#d9474f")
             return
         if not os.path.isfile(self.cfg["model"]):
-            self.say("model file not found — pick a MODEL", "#FF2A2A")
+            self.say("model file not found — pick a MODEL", "#d9474f")
             return
         if self.cfg["auth"] == "on" and not (self.cfg["bearerToken"] or self.cfg["accessToken"]):
-            self.say("auth is on but no token — open SERVER SETTINGS", "#FF2A2A")
+            self.say("auth is on but no token — open SERVER SETTINGS", "#d9474f")
+            return
+        if not self._keys() and not _is_local(self.cfg["address"]):
+            self.say("network address without auth — SERVER SETTINGS", "#d9474f")   # иначе движок открыт всей сети
             return
         args = self._args()
         self.reset_stats()
         self.gpu_reset = False
-        self._push([{"t": "> " + subprocess.list2cmdline(args), "c": "#FFB020"},
-                    {"t": "# " + self._plan, "c": "#FFB020"}])
+        self._push([{"t": "> " + subprocess.list2cmdline(args), "c": "#ffd166"},
+                    {"t": "# " + self._plan, "c": "#ffd166"}])
         try:
             self.proc = subprocess.Popen(args, cwd=os.path.dirname(self.cfg["engine"]), stdout=subprocess.PIPE,
                                          stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                          creationflags=subprocess.CREATE_NO_WINDOW)
         except OSError as e:
             self.state = "error"
-            self.say(f"start failed: {e}", "#FF2A2A")
+            self.say(f"start failed: {e}", "#d9474f")
             return
+        self.live_auth = self._keys()
         try:
             self._job = _kill_with_us(self.proc.pid)
         except OSError:
@@ -461,12 +557,13 @@ class Engine(QObject):
         self.say("loading model…")
         threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()
         if self._other_engines():
-            self._push([{"t": "! another llama-server is running (Unsloth Studio?) — it holds VRAM", "c": "#FFB020"}])
+            self._push([{"t": "! another llama-server is running (Unsloth Studio?) — it holds VRAM", "c": "#f0a020"}])
 
     def _other_engines(self):
         try:
             out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq llama-server.exe", "/FO", "CSV", "/NH"],
-                                 capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW).stdout
+                                 capture_output=True, text=True, errors="replace",   # немецкая Windows: «ü» в ответе
+                                 creationflags=subprocess.CREATE_NO_WINDOW).stdout or ""
             pids = re.findall(r'"llama-server\.exe","(\d+)"', out)
             return [p for p in pids if not self.proc or int(p) != self.proc.pid]
         except OSError:
@@ -503,23 +600,23 @@ class Engine(QObject):
                     if self.state != "off":   # не по EJECT
                         self.state = "error" if code else "off"
                         if getattr(self, "gpu_reset", False):
-                            self.msg, self.msg_color = "GPU driver reset (TDR) — press RUN", "#FFB020"
+                            self.msg, self.msg_color = "GPU driver reset (TDR) — press RUN", "#f0a020"
                             out.append({"t": "! the graphics driver timed out and Windows restarted it. "
-                                             "Nothing is damaged: press RUN to load the model again.", "c": "#FFB020"})
+                                             "Nothing is damaged: press RUN to load the model again.", "c": "#f0a020"})
                         elif code:
-                            self.msg, self.msg_color = f"engine exited with code {code}", "#FF2A2A"
+                            self.msg, self.msg_color = f"engine exited with code {code}", "#d9474f"
                         else:
-                            self.msg, self.msg_color = "engine stopped", "#FFB020"
-                    out.append({"t": f"— engine exited ({code})", "c": "#4E9C78"})
+                            self.msg, self.msg_color = "engine stopped", "#ffd166"
+                    out.append({"t": f"— engine exited ({code})", "c": "#4f8a69"})
                     dirty = True
                 continue
             dirty |= self._parse(it)
             lvl = RE_LEVEL.match(it)
             if lvl:   # движок сам помечает уровень: «<время> E|W|I …»
-                col = {"E": "#FF2A2A", "W": "#FFB020"}.get(lvl.group(1), "#8DFFC4")
+                col = {"E": "#d9474f", "W": "#f0a020"}.get(lvl.group(1), "#7fd8a4")
             else:
                 low = it.lower()
-                col = "#FF2A2A" if ("error" in low or "failed" in low) else "#FFB020" if "warn" in low else "#8DFFC4"
+                col = "#d9474f" if ("error" in low or "failed" in low) else "#f0a020" if "warn" in low else "#7fd8a4"
             out.append({"t": it, "c": col})
         self._push(out)
         if dirty:
@@ -543,11 +640,11 @@ class Engine(QObject):
         elif m := RE_STOP.search(line):
             st["ctxUsed"] = int(m.group(1))
             if self.state == "ready":
-                self.msg, self.msg_color = "idle", "#4E9C78"
+                self.msg, self.msg_color = "idle", "#4f8a69"
         elif m := RE_NEW_PROMPT.search(line):
             st["inTok"], st["outTok"], st["outTps"] = int(m.group(1)), 0, None
             st["ctxUsed"] = st["inTok"]
-            self.msg, self.msg_color = "generating…", "#FFB020"
+            self.msg, self.msg_color = "generating…", "#ffd166"
             m2 = RE_CTX_SLOT.search(line)
             if m2:
                 st["ctxMax"] = int(m2.group(1))
@@ -556,7 +653,7 @@ class Engine(QObject):
         elif m := RE_LISTEN.search(line):
             st["url"] = m.group(1)
             self.state = "ready"
-            self.msg, self.msg_color = "model loaded", "#8DFFC4"
+            self.msg, self.msg_color = "model loaded", "#7fd8a4"
         else:
             return False
         return True
@@ -569,7 +666,7 @@ class Engine(QObject):
         self.state = "off"
         self._kill()
         self.reset_stats()
-        self.say("model ejected — VRAM freed", "#8DFFC4")
+        self.say("model ejected — VRAM freed", "#7fd8a4")
 
     def _kill(self):
         p = self.proc

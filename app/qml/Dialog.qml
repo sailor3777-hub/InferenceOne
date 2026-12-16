@@ -1,6 +1,5 @@
 // Модальное окно в стиле консоли. buttons: [{text, color, enabled, role: "primary"|"cancel"}]
 import QtQuick
-import Console 1.0
 
 FocusScope {
     id: dlg
@@ -26,19 +25,21 @@ FocusScope {
 
     Rectangle { anchors.fill: parent; color: "#a6050608"; MouseArea { anchors.fill: parent } }
 
-    // карбоновая пластина на шурупах
-    Plate {
+    Rectangle {
         id: panel
         anchors.centerIn: parent
-        width: Math.max(dlg.minWidth, col.implicitWidth + 80)
-        height: col.implicitHeight + 74
+        width: Math.max(dlg.minWidth, col.implicitWidth + 64)
+        height: col.implicitHeight + 54
+        radius: 18
+        color: "#16181c"
+        border.color: "#2b2f38"; border.width: 3
+        Rectangle { anchors.fill: parent; anchors.margins: -3; radius: 21; color: "transparent"; border.color: "#000"; border.width: 3 }
         Column {
             id: col
-            x: 40; y: 30
-            width: panel.width - 80
+            x: 32; y: 26
+            width: panel.width - 64
             spacing: 18
-            Text { text: dlg.title.toUpperCase(); color: "#8A9096"; style: Text.Sunken; styleColor: "#000000"
-                   font.family: "Bahnschrift"; font.weight: Font.DemiBold; font.pixelSize: 26; font.letterSpacing: 3.5 }
+            Text { text: dlg.title; color: "#ffd166"; font.family: "Segoe UI"; font.pixelSize: 26; font.bold: true; font.letterSpacing: 2.6 }
             Column { id: body; width: parent.width; spacing: 10 }
             Row {
                 anchors.right: parent.right
@@ -48,6 +49,7 @@ FocusScope {
                     ConsoleButton {
                         width: 160; height: 52
                         text: modelData.text
+                        base: modelData.color || "#3a3f4b"
                         fontSize: 20
                         active: modelData.enabled !== false
                         onClicked: dlg.button(index)
